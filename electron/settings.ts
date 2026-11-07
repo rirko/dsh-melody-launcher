@@ -70,6 +70,25 @@ function validLauncherBackground(value: unknown): string | null {
     : null
 }
 
+/** 兼容早期文件选择器误把单个 filePaths 数组写入设置的情况。 */
+function safeStoredAbsolutePath(value: unknown, fallback: string): string {
+  const candidate = typeof value === 'string'
+    ? value
+    : Array.isArray(value) && value.length === 1 && typeof value[0] === 'string'
+      ? value[0]
+      : null
+  return candidate && path.isAbsolute(candidate) ? candidate : fallback
+}
+
+function safeStoredCommand(value: unknown, fallback: string): string {
+  const candidate = typeof value === 'string'
+    ? value
+    : Array.isArray(value) && value.length === 1 && typeof value[0] === 'string'
+      ? value[0]
+      : null
+  return candidate?.trim() || fallback
+}
+
 /** Skill 压缩包上限（MB）：16 到 2048 之外的取值一律回落默认 64。 */
 function validSkillMaxArchiveMb(value: unknown): number {
   return Number.isInteger(value) && (value as number) >= 16 && (value as number) <= 2048
@@ -174,9 +193,10 @@ export function mergeStoredSettings(defaults: AppSettings, stored: Partial<AppSe
     dshVersion: stored.dshVersion == null ? null : validRuntimeVersion(stored.dshVersion) ? stored.dshVersion.trim() : null,
     nodeVersion: stored.nodeVersion == null ? null : validRuntimeVersion(stored.nodeVersion) ? stored.nodeVersion.trim() : null,
     activePackId: null,
-    dshInstallPath: typeof stored.dshInstallPath === 'string' && path.isAbsolute(stored.dshInstallPath)
-      ? stored.dshInstallPath
-      : defaults.dshInstallPath,
+    dshInstallPath: safeStoredAbsolutePath(stored.dshInstallPath, defaults.dshInstallPath),
+    dshHome: safeStoredAbsolutePath(stored.dshHome, defaults.dshHome),
+    workspace: safeStoredAbsolutePath(stored.workspace, defaults.workspace),
+    launchExecutable: safeStoredCommand(stored.launchExecutable, defaults.launchExecutable),
     launchArgs: Array.isArray(stored.launchArgs)
       ? stored.launchArgs.filter(value => typeof value === 'string')
       : defaults.launchArgs,
@@ -189,6 +209,50 @@ export function mergeStoredSettings(defaults: AppSettings, stored: Partial<AppSe
     launcherBackground: validLauncherBackground(stored.launcherBackground),
     skillMaxArchiveMb: validSkillMaxArchiveMb(stored.skillMaxArchiveMb),
   }
+}
+
+/**
+ * Settings are read before the renderer can offer a repair action. Keep the
+ * value returned to the main process strictly path-safe even when defaults
+ * came from a legacy/environment adapter with an unexpected runtime shape.
+ * This is deliberately separate from validateSettings(), which is intended
+ * for user edits and rejects rather than repairs invalid input.
+ */
+function normalizeRuntimeSettings(value: AppSettings, defaults: AppSettings): AppSettings {
+  const dshInstallPath = safeStoredAbsolutePath((value as unknown as Record<string, unknown>).dshInstallPath, defaults.dshInstallPath)
+  const dshHome = safeStoredAbsolutePath((value as unknown as Record<string, unknown>).dshHome, defaults.dshHome)
+  const workspace = safeStoredAbsolutePath((value as unknown as Record<string, unknown>).workspace, defaults.workspace)
+  const launchExecutable = safeStoredCommand((value as unknown as Record<string, unknown>).launchExecutable, defaults.launchExecutable)
+  const profileName = typeof value.profileName === 'string' && isSafeProfileName(value.profileName)
+    ? value.profileName
+    : defaults.profileName
+  const launchArgs = Array.isArray(value.launchArgs) && value.launchArgs.every(item => typeof item === 'string')
+    ? value.launchArgs
+    : defaults.launchArgs
+  return {
+    ...value,
+    dshInstallPath,
+    dshHome,
+    workspace,
+    launchExecutable,
+    profileName,
+    launchArgs,
+    activePackId: null,
+  }
+}
+
+function hasMalformedStoredSettings(stored: Partial<AppSettings>): boolean {
+  const raw = stored as unknown as Record<string, unknown>
+  const pathNeedsRepair = (value: unknown): boolean => {
+    if (value === undefined) return false
+    if (Array.isArray(value)) return true
+    return typeof value !== 'string' || !path.isAbsolute(value)
+  }
+  if (pathNeedsRepair(raw.dshInstallPath) || pathNeedsRepair(raw.dshHome) || pathNeedsRepair(raw.workspace)) return true
+  if (raw.launchExecutable !== undefined && (Array.isArray(raw.launchExecutable) || typeof raw.launchExecutable !== 'string' || !raw.launchExecutable.trim())) return true
+  if (raw.profileName !== undefined && (typeof raw.profileName !== 'string' || !isSafeProfileName(raw.profileName))) return true
+  if (raw.launchArgs !== undefined && (!Array.isArray(raw.launchArgs) || raw.launchArgs.some(value => typeof value !== 'string'))) return true
+  return false
 }
 
 /**
@@ -220,6 +284,9 @@ export interface SettingsStoreOptions {
 
 export function createSettingsStore(options: SettingsStoreOptions): SettingsStore {
   let cache: AppSettings | null = null
+  // 首屏会并发请求 settings/profile/runtime 等多个 IPC。合并首次读取，
+  // 避免每个调用都重复扫描本地 DSH 和 PATH。
+  let pendingRead: Promise<AppSettings> | null = null
 
   async function profileDshVersion(settings: AppSettings): Promise<string | null | undefined> {
     if (!isSafeProfileName(settings.profileName) || typeof settings.dshHome !== 'string' || !path.isAbsolute(settings.dshHome)) return undefined
@@ -266,21 +333,38 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
   async function read(): Promise<AppSettings> {
     if (cache) {
       const profileVersion = await profileDshVersion(cache)
-      cache = await projectRuntime(profileVersion === undefined ? cache : { ...cache, dshVersion: profileVersion })
+      const refreshed = await projectRuntime(profileVersion === undefined ? cache : { ...cache, dshVersion: profileVersion })
+      cache = normalizeRuntimeSettings(refreshed, options.createDefaults())
       return cache
     }
-    const defaults = options.createDefaults()
-    let stored: Partial<AppSettings> | null = null
+    if (pendingRead) return pendingRead
+    const load = (async (): Promise<AppSettings> => {
+      const defaults = options.createDefaults()
+      let stored: Partial<AppSettings> | null = null
+      try {
+        stored = JSON.parse(await readFile(options.filePath, 'utf8')) as Partial<AppSettings>
+      } catch {
+        stored = null
+      }
+      let loaded = mergeStoredSettings(defaults, stored)
+      const profileVersion = await profileDshVersion(loaded)
+      if (profileVersion !== undefined) loaded = { ...loaded, dshVersion: profileVersion }
+      cache = normalizeRuntimeSettings(await projectRuntime(loaded, true), defaults)
+      // Persist the repair so a subsequent process cannot reintroduce the
+      // malformed path values. Keep this best-effort: a read must still work
+      // when the settings directory is temporarily read-only.
+      if (stored && hasMalformedStoredSettings(stored)) {
+        await mkdir(path.dirname(options.filePath), { recursive: true }).catch(() => undefined)
+        await writeFile(options.filePath, `${JSON.stringify(cache, null, 2)}\n`, 'utf8').catch(() => undefined)
+      }
+      return cache
+    })()
+    pendingRead = load
     try {
-      stored = JSON.parse(await readFile(options.filePath, 'utf8')) as Partial<AppSettings>
-    } catch {
-      stored = null
+      return await load
+    } finally {
+      if (pendingRead === load) pendingRead = null
     }
-    let loaded = mergeStoredSettings(defaults, stored)
-    const profileVersion = await profileDshVersion(loaded)
-    if (profileVersion !== undefined) loaded = { ...loaded, dshVersion: profileVersion }
-    cache = await projectRuntime(loaded, true)
-    return cache
   }
 
   return {
