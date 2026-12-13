@@ -6,6 +6,7 @@
   <repository name="freestylefly/awesome-gpt-image-2" branch="main" updated="2026-09-03T01:43:28Z" tags="skill"/>
   <repository name="titanwings/colleague-skill" branch="dot-skill" updated="2026-08-22T09:07:42Z" tags="skill"/>
   <repository name="chuspeeism/dashi-taskboard" branch="main" updated="2026-08-19T02:41:16Z" tags="skill"/>
+  <repository name="MeteorNOX/DeepSeek-Balance-Whale-Widget" branch="main" updated="2026-12-13T02:19:23Z" tags="plugin"/>
   <repository name="anywhere-labs/deepseek-harness-desktop" branch="master" updated="2026-08-22T09:09:48Z" tags="skill,runtime"/>
   <repository name="esengine/DeepSeek-Reasonix" branch="studio" updated="2026-10-21T21:31:08Z" tags="plugin,skill"/>
   <repository name="Nagi-ovo/dsh-ads" branch="main" updated="2026-08-19T05:33:25Z" tags="plugin"/>
@@ -16,6 +17,7 @@
   <repository name="whiteguo233/dsh-openbiliclaw" branch="main" updated="2026-08-23T08:33:26Z" tags="plugin,skill"/>
   <repository name="HuanLinOTO/dsh-plugin-anti-ads" branch="master" updated="2026-08-17T02:18:27Z" tags="plugin"/>
   <repository name="yjh051108/dsh-routing-suite" branch="main" updated="2026-08-22T09:05:29Z" tags="plugin,preset"/>
+  <repository name="ALittleLov/dsh-soundcheck" branch="main" updated="2026-12-05T13:14:36Z" tags="plugin"/>
   <repository name="zhu1090093659/dsh-web-ui" branch="dev" updated="2026-08-22T09:02:17Z" tags="plugin,skill"/>
   <repository name="edison7009/EchoBird" branch="main" updated="2026-08-22T08:47:29Z" tags="invalid"/>
   <repository name="EverMind-AI/EverOS" branch="main" updated="2026-08-22T08:40:58Z" tags="plugin,skill"/>
