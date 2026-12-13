@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <dsh-catalog schema="1">
+  <repository name="cloudoyx/any-audio" branch="main" updated="2026-12-13T02:01:09Z" tags="plugin,skill"/>
   <repository name="tt-a1i/archify" branch="main" updated="2026-08-22T08:47:45Z" tags="plugin,skill"/>
   <repository name="awesome-dsh-plugin/awesome-dsh-plugin" branch="main" updated="2026-08-22T09:01:55Z" tags="skill"/>
   <repository name="freestylefly/awesome-gpt-image-2" branch="main" updated="2026-09-03T01:43:28Z" tags="skill"/>
